@@ -2,15 +2,15 @@
 const { GoogleGenAI } = require("@google/genai");
 const { analysisSchema } = require("../validators/analysisSchema");
 
-// Configure Gemini client with a 30-second HTTP timeout
+// Configure Gemini client with a 45-second HTTP timeout
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   httpOptions: {
-    timeout: 30000,
+    timeout: 45000,
   },
 });
 
-// Retry Gemini requests if its servers are temporarily overloaded
+// Retry temporary Gemini server errors with exponential backoff
 async function generateWithRetry(request) {
   const maxAttempts = 3;
 
@@ -20,19 +20,24 @@ async function generateWithRetry(request) {
     } catch (error) {
       const status = Number(error.status || error.code);
 
-      if (status !== 503 || attempt === maxAttempts) {
+      const isTemporaryError = [429, 500, 502, 503, 504].includes(status);
+
+      if (!isTemporaryError || attempt === maxAttempts) {
         throw error;
       }
 
       const delay = 2000 * Math.pow(2, attempt - 1);
 
       console.log(
-        `Gemini temporarily unavailable. Retrying in ${delay / 1000} seconds...`
+        `Gemini temporarily unavailable (HTTP ${status}). ` +
+        `Retrying in ${delay / 1000} seconds...`
       );
 
       await new Promise(resolve => setTimeout(resolve, delay));
     }
   }
+
+  throw new Error("Gemini request failed after multiple attempts.");
 }
 
 async function analyzeProject(projectDescription) {
@@ -134,6 +139,20 @@ Each object must contain:
 - explanation: Why the statements conflict.
 - clarification_question: What the client must decide.
 
+STRICT EVIDENCE VALIDATION RULES:
+
+These rules are mandatory for every requirement:
+
+1. If status is "Missing", evidence MUST be null.
+2. Never provide a quote for a Missing requirement.
+3. If status is "Confirmed", evidence MUST contain an exact, uninterrupted substring copied from the original client request.
+4. If status is "Unclear", evidence MUST contain an exact, uninterrupted substring copied from the original client request that demonstrates the ambiguity.
+5. Never paraphrase, summarize, correct or modify evidence quotes.
+6. Never use a quote from outside the original client request.
+7. If no supporting quote exists, classify the requirement as "Missing" and set evidence to null.
+8. Never use an empty string for evidence. Use null when evidence is unavailable.
+9. Before returning JSON, check every requirement against these rules.
+
 OUTPUT:
 
 Return valid JSON only, using this exact structure:
@@ -166,7 +185,7 @@ Return valid JSON only, using this exact structure:
     {
       "statement_1": "First conflicting statement",
       "statement_2": "Second conflicting statement",
-      "explanation": "Why they conflict",
+      "explanation": "Why the statements conflict",
       "clarification_question": "Question to resolve the conflict"
     }
   ]
@@ -182,24 +201,32 @@ ${projectDescription}
 </CLIENT_REQUEST>
 `;
 
+  // Step 1: Generate analysis using Gemini
   const response = await generateWithRetry({
-    model: "gemini-3.5-flash-lite",
+   model: "gemini-3.5-flash-lite",
     contents: prompt,
     config: {
       responseMimeType: "application/json",
     },
   });
 
-  // Step 1: Parse Gemini's JSON response
+  // Step 2: Parse Gemini's JSON response
   let parsedResult;
 
   try {
-    parsedResult = JSON.parse(response.text);
+    const responseText = response.text;
+
+    if (!responseText) {
+      throw new Error("Empty AI response.");
+    }
+
+    parsedResult = JSON.parse(responseText);
   } catch (error) {
-    throw new Error("AI returned invalid JSON.");
+    console.error("Gemini JSON parsing failed:", error.message);
+    throw new Error("AI returned invalid or empty JSON.");
   }
 
-  // Step 2: Validate the response using Zod
+  // Step 3: Validate response structure using Zod
   const validationResult = analysisSchema.safeParse(parsedResult);
 
   if (!validationResult.success) {
@@ -211,14 +238,15 @@ ${projectDescription}
     throw new Error("AI returned an invalid analysis structure.");
   }
 
-  // Step 3: Verify evidence against the original request
+  // Step 4: Verify every requirement's evidence
   const analysis = validationResult.data;
 
   for (const requirement of analysis.requirements) {
-
-    // Missing requirements must have null evidence
+    // Missing requirements must always have null evidence
     if (requirement.status === "Missing") {
       if (requirement.evidence !== null) {
+        console.error("Invalid evidence for Missing requirement:", requirement.item);
+
         throw new Error(
           "Invalid evidence: Missing requirements must have null evidence."
         );
@@ -227,22 +255,29 @@ ${projectDescription}
       continue;
     }
 
-    // Confirmed and Unclear findings must have supporting evidence
-    if (requirement.evidence === null) {
+    // Confirmed and Unclear requirements need supporting evidence
+    if (
+      typeof requirement.evidence !== "string" ||
+      requirement.evidence.trim() === ""
+    ) {
+      console.error("Evidence missing for requirement:", requirement.item);
+
       throw new Error(
         "Invalid evidence: A non-missing requirement has no supporting quote."
       );
     }
 
-    // Check whether the exact quote exists in the original request
+    // Evidence must be an exact substring of the original request
     if (!projectDescription.includes(requirement.evidence)) {
+      console.error("Evidence not found in original request:", requirement.evidence);
+
       throw new Error(
         "Invalid evidence: A requirement quote was not found in the original request."
       );
     }
   }
 
-  // Step 4: Return verified analysis
+  // Step 5: Return verified analysis
   return analysis;
 }
 
