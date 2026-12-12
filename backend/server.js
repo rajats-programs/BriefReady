@@ -14,11 +14,15 @@ const MAX_DESCRIPTION_LENGTH = 8000;
 // Allowed frontend origins
 const allowedOrigins = [
   "http://localhost:5173",
+
+  // Stable production frontend domain
+  "https://brief-ready-bay.vercel.app",
+
+  // Existing frontend URL from Render environment
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 
-// Allow known Vercel deployments for the BriefReady project.
-// This does not allow arbitrary Vercel projects.
+// Allow known Vercel preview deployments for BriefReady
 const isAllowedVercelOrigin = (origin) => {
   return /^https:\/\/brief-ready-[a-z0-9-]+-rajat-devadiga\.vercel\.app$/.test(
     origin
