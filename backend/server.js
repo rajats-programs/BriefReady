@@ -14,22 +14,26 @@ const MAX_DESCRIPTION_LENGTH = 8000;
 // Allowed frontend origins
 const allowedOrigins = [
   "http://localhost:5173",
-
-  // Latest Vercel deployment
-  "https://brief-ready-fly3u9o64-rajat-devadiga.vercel.app",
-
-  // Previous known Vercel deployments
-  "https://brief-ready-c3l825oim-rajat-devadiga.vercel.app",
-
-  // Existing production frontend URL from Render environment
   process.env.FRONTEND_URL,
 ].filter(Boolean);
+
+// Allow known Vercel deployments for the BriefReady project.
+// This does not allow arbitrary Vercel projects.
+const isAllowedVercelOrigin = (origin) => {
+  return /^https:\/\/brief-ready-[a-z0-9-]+-rajat-devadiga\.vercel\.app$/.test(
+    origin
+  );
+};
 
 // CORS configuration
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (
+        !origin ||
+        allowedOrigins.includes(origin) ||
+        isAllowedVercelOrigin(origin)
+      ) {
         return callback(null, true);
       }
 
@@ -168,7 +172,11 @@ app.use((error, req, res, next) => {
     });
   }
 
-  if (error instanceof SyntaxError && error.status === 400 && "body" in error) {
+  if (
+    error instanceof SyntaxError &&
+    error.status === 400 &&
+    "body" in error
+  ) {
     return res.status(400).json({
       status: "error",
       message: "Invalid JSON request. Please send valid JSON.",
