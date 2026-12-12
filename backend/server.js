@@ -14,6 +14,14 @@ const MAX_DESCRIPTION_LENGTH = 8000;
 // Allowed frontend origins
 const allowedOrigins = [
   "http://localhost:5173",
+
+  // Latest Vercel deployment
+  "https://brief-ready-fly3u9o64-rajat-devadiga.vercel.app",
+
+  // Previous known Vercel deployments
+  "https://brief-ready-c3l825oim-rajat-devadiga.vercel.app",
+
+  // Existing production frontend URL from Render environment
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 
@@ -27,6 +35,9 @@ app.use(
 
       return callback(new Error("Not allowed by CORS"));
     },
+    methods: ["GET", "POST", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    optionsSuccessStatus: 204,
   })
 );
 
